@@ -1,7 +1,7 @@
 {
   "id": "qidian",
   "apiVersion": 1,
-  "version": 7,
+  "version": 15,
   "packages": [
     "com.qidian.QDReader"
   ],
@@ -59,6 +59,37 @@
           },
           "then": [
             {
+              "op": "if",
+              "query": {
+                "textAny": [
+                  "规则",
+                  "去分享",
+                  "去邀请"
+                ]
+              },
+              "then": [
+                {
+                  "op": "back"
+                },
+                {
+                  "op": "sleep",
+                  "ms": 1200
+                }
+              ]
+            },
+            {
+              "op": "wait",
+              "query": {
+                "textAny": [
+                  "书架",
+                  "今日阅读",
+                  "推荐"
+                ]
+              },
+              "timeoutMs": 8000,
+              "optional": true
+            },
+            {
               "op": "tap",
               "at": [
                 870,
@@ -67,15 +98,42 @@
             },
             {
               "op": "sleep",
-              "ms": 1500
+              "ms": 2500
             },
             {
               "op": "wait",
               "query": {
                 "text": "激励任务"
               },
-              "timeoutMs": 15000,
+              "timeoutMs": 12000,
               "optional": true
+            },
+            {
+              "op": "if",
+              "not": {
+                "text": "激励任务"
+              },
+              "then": [
+                {
+                  "op": "tap",
+                  "at": [
+                    870,
+                    209
+                  ]
+                },
+                {
+                  "op": "sleep",
+                  "ms": 2500
+                },
+                {
+                  "op": "wait",
+                  "query": {
+                    "text": "激励任务"
+                  },
+                  "timeoutMs": 12000,
+                  "optional": true
+                }
+              ]
             }
           ]
         },
@@ -140,6 +198,91 @@
           "as": "round",
           "steps": [
             {
+              "op": "if",
+              "not": {
+                "text": "激励任务"
+              },
+              "then": [
+                {
+                  "op": "if",
+                  "query": {
+                    "textAny": [
+                      "规则",
+                      "去分享",
+                      "去邀请"
+                    ]
+                  },
+                  "then": [
+                    {
+                      "op": "back"
+                    },
+                    {
+                      "op": "sleep",
+                      "ms": 1200
+                    }
+                  ]
+                },
+                {
+                  "op": "wait",
+                  "query": {
+                    "textAny": [
+                      "书架",
+                      "今日阅读",
+                      "推荐"
+                    ]
+                  },
+                  "timeoutMs": 8000,
+                  "optional": true
+                },
+                {
+                  "op": "tap",
+                  "at": [
+                    870,
+                    209
+                  ]
+                },
+                {
+                  "op": "sleep",
+                  "ms": 2500
+                },
+                {
+                  "op": "wait",
+                  "query": {
+                    "text": "激励任务"
+                  },
+                  "timeoutMs": 12000,
+                  "optional": true
+                },
+                {
+                  "op": "if",
+                  "not": {
+                    "text": "激励任务"
+                  },
+                  "then": [
+                    {
+                      "op": "tap",
+                      "at": [
+                        870,
+                        209
+                      ]
+                    },
+                    {
+                      "op": "sleep",
+                      "ms": 2500
+                    },
+                    {
+                      "op": "wait",
+                      "query": {
+                        "text": "激励任务"
+                      },
+                      "timeoutMs": 12000,
+                      "optional": true
+                    }
+                  ]
+                }
+              ]
+            },
+            {
               "op": "tap",
               "query": {
                 "text": "去完成",
@@ -182,7 +325,7 @@
             },
             {
               "op": "sleep",
-              "ms": 15600
+              "ms": 15000
             },
             {
               "op": "tap",
@@ -205,7 +348,57 @@
                 "source": "text",
                 "pick": "maxY"
               },
-              "optional": true
+              "optional": true,
+              "retries": 3,
+              "retryMs": 2000
+            },
+            {
+              "op": "if",
+              "query": {
+                "textAny": [
+                  "退出关闭",
+                  "关闭视频",
+                  "关闭广告"
+                ]
+              },
+              "then": [
+                {
+                  "op": "tap",
+                  "at": [
+                    499,
+                    731
+                  ],
+                  "optional": true
+                },
+                {
+                  "op": "sleep",
+                  "ms": 2000
+                },
+                {
+                  "op": "tap",
+                  "at": [
+                    500,
+                    706
+                  ],
+                  "optional": true
+                },
+                {
+                  "op": "sleep",
+                  "ms": 1500
+                },
+                {
+                  "op": "tap",
+                  "at": [
+                    500,
+                    690
+                  ],
+                  "optional": true
+                },
+                {
+                  "op": "sleep",
+                  "ms": 1500
+                }
+              ]
             },
             {
               "op": "sleep",
