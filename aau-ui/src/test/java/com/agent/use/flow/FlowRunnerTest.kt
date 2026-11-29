@@ -17,9 +17,15 @@ class FlowRunnerTest {
     private class FakeHost : FlowHost {
         var screen = "welfare"
         var claims = 0
+        /** 头几次查询假装目标还没出现，用来验重试。 */
+        var misses = 0
         val taps = mutableListOf<String>()
 
         override suspend fun find(selector: FlowSelector): List<FlowHit> {
+            if (misses > 0 && selector.texts.any { "去微信立即玩小游戏".contains(it) }) {
+                misses--
+                return emptyList()
+            }
             val words = when (screen) {
                 "welfare" -> listOf("激励任务", "去完成", "惊喜礼包", "领取", "已领取")
                 "ad" -> listOf("去微信立即玩小游戏", "点击退出关闭视频")
@@ -137,6 +143,23 @@ class FlowRunnerTest {
         val result = FlowRunner(host, pollMs = 5).run(parsed.flows.single())
         assertTrue(result.ok)
         assertEquals(listOf("领取"), host.taps)
+    }
+
+    @Test
+    fun retriesATapWhenTheTargetFlickers() = runTest {
+        // 结算页上的 CTA 只停一两秒：第一次读屏没有，隔一会儿再看就有了
+        val pack = """{"apiVersion":1,"packages":["a.b"],"flows":[{"id":"x","steps":[
+            {"op":"tap","query":{"text":"去微信立即玩","source":"text"},"retries":3,"retryMs":1}]}]}"""
+        val parsed = AppFlowSpec.parsePack(pack, "builtin.qidian")
+        val host = FakeHost().apply {
+            screen = "ad"
+            misses = 1
+        }
+
+        val result = FlowRunner(host, pollMs = 5).run(parsed.flows.single())
+
+        assertTrue(result.toString(), result.ok)
+        assertEquals(listOf("去微信立即玩小游戏"), host.taps)
     }
 
     @Test

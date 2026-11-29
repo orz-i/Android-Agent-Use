@@ -130,21 +130,26 @@ class FlowRunner(
                 return false
             }
             val label = fillSelector(selector).label
-            val hit = pick(selector)
-            if (hit == null) {
-                note(round, step.op, "miss:$label", ok = false)
-                if (optional(step)) return true
-                failed("not_found:$label")
-                return false
+            // 广告的 CTA 在结算页上只停留一两秒：查一次没有不等于不存在，给几次机会。
+            // 每次重试都重新读屏，所以不会拿旧坐标落指。
+            val tries = (number(step.raw["retries"]) ?: 1L).toInt().coerceIn(1, 5)
+            val gap = (number(step.raw["retryMs"]) ?: 1_200L).coerceIn(0, 10_000)
+            var tapped = false
+            for (i in 0 until tries) {
+                val hit = pick(selector)
+                if (hit == null) {
+                    note(round, step.op, "miss:$label", ok = false)
+                } else {
+                    val ok = host.tap(hit)
+                    note(round, step.op, hit.name.take(24).ifEmpty { label }, ok)
+                    if (ok) return true
+                    tapped = true
+                }
+                if (i < tries - 1) delay(gap)
             }
-            val ok = host.tap(hit)
-            note(round, step.op, hit.name.take(24).ifEmpty { label }, ok)
-            if (!ok) {
-                if (optional(step)) return true
-                failed("tap_failed:$label")
-                return false
-            }
-            return true
+            if (optional(step)) return true
+            failed(if (tapped) "tap_failed:$label" else "not_found:$label")
+            return false
         }
 
         private suspend fun wait(step: FlowStep, round: Int): Boolean {
