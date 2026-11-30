@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!--
+      没有 Activity、没有界面：这个 APK 只是给 Xposed 框架读的一个 dex + 三个 meta-data。
+      框架按 assets/xposed_init 找到入口，把类塞进 system_server 的 classloader。
+    -->
+    <application
+        android:allowBackup="false"
+        android:hasCode="true"
+        android:label="AAU Hook">
+
+        <meta-data
+            android:name="xposedmodule"
+            android:value="true" />
+        <meta-data
+            android:name="xposeddescription"
+            android:value="AAU 通用跳转守卫：按 JSON 规则拦下或放行跨应用启动。" />
+        <meta-data
+            android:name="xposedminversion"
+            android:value="93" />
+    </application>
+
+</manifest>

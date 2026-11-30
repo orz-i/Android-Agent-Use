@@ -24,6 +24,10 @@ include(":aau-shell")
 include(":aau-ui")
 include(":aau-setup")
 include(":aau-remote")
+// Xposed 模块：system_server 侧的通用跳转守卫。`:aau-hook-api` 只是编译期桩，不发布、
+// 不打进模块 APK——Xposed 的类由框架在运行时提供。
+include(":aau-hook-api")
+include(":aau-hook")
 
 // Always in the build, independent of `aauVisionBackend`: `:aau-litert` is the Java boundary
 // over the LiteRT artifact, `:aau-ner` the text extractor on top of it. The icon detector keeps
