@@ -1,12 +1,15 @@
 package com.agent.use.flow
 
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * 跑一条 [AppFlow]。
@@ -25,10 +28,15 @@ class FlowRunner(
 
     suspend fun run(flow: AppFlow, params: Map<String, String> = emptyMap()): FlowResult {
         val state = State(flow, params)
+        var guarded = false
         try {
+            guarded = state.installGuards(flow.guards)
             state.exec(flow.steps, round = 0)
         } catch (t: Throwable) {
             state.failed("error:${t.message ?: t::class.simpleName}")
+        } finally {
+            // 出错、取消都要撤：拦截是系统状态，留在那儿就是脚本跑完之后还在替人做决定。
+            if (guarded) state.releaseGuards()
         }
         return FlowResult(
             ok = !state.failed,
@@ -58,6 +66,38 @@ class FlowRunner(
 
         fun stop(reason: String) {
             stopped = reason
+        }
+
+        /**
+         * 开拦截。宿主没有这套能力（返回 false）时不拦，脚本照常跑：拦不住是少一层保护，
+         * 不是脚本跑不了——广告该点还得点，最坏就是又跳一次微信。
+         */
+        suspend fun installGuards(guards: List<FlowGuard>): Boolean {
+            if (guards.isEmpty()) return false
+            val ok = try {
+                host.guards(guards)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                false
+            }
+            trace += FlowTrace(round = 0, op = "guard", on = guards.joinToString(",") { it.id }, ok = ok)
+            return ok
+        }
+
+        /**
+         * 撤拦截。用 NonCancellable 包住：任务在跑脚本的中途被取消时，清理调用会立刻跟着取消，
+         * 那才是真的漏——拦截留在系统里，之后每次点广告都还在拦。
+         */
+        suspend fun releaseGuards() {
+            val ok = withContext(NonCancellable) {
+                try {
+                    host.guards(emptyList())
+                } catch (t: Throwable) {
+                    false
+                }
+            }
+            trace += FlowTrace(round = 0, op = "guard", on = "off", ok = ok)
         }
 
         /** 返回 false 表示整条脚本到此为止。 */

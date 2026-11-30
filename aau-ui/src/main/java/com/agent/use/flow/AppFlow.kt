@@ -29,10 +29,35 @@ data class AppFlow(
     val steps: List<FlowStep>,
     /** 来自哪个插件包（`builtin.qidian` / `external.foo`），排错时要知道是谁写的。 */
     val packId: String,
+    /** 脚本运行期间要生效的跳转拦截；空表示这条脚本不需要。见 [FlowGuard]。 */
+    val guards: List<FlowGuard> = emptyList(),
 ) {
     fun matchesPackage(pkg: String?): Boolean =
         pkg != null && packages.any { it == "*" || it.equals(pkg, ignoreCase = true) }
 }
+
+/**
+ * 脚本运行期间要生效的**跳转拦截**。
+ *
+ * 脚本描述「点哪里」，这一层描述「点完之后不许去哪儿」：激励广告的 CTA 会 startActivity 到
+ * 微信小程序，ColorOS 把微信放进 `mcs_not_intercept_pkg`，系统那句确认框根本不出现，只能由
+ * 系统层（aau-hook）拦下。
+ *
+ * 拦截是一种系统状态，不该在脚本之外还活着：宿主在脚本开始前把规则交出去，结束（含出错、
+ * 取消）时撤销。这也是把它放在 flow 上、而不是做成一个 op 的原因——op 要脚本自己记得关，
+ * 漏一处就是长期生效。
+ */
+data class FlowGuard(
+    val id: String,
+    /** 调用方包名；空表示谁跳都算。 */
+    val from: List<String>,
+    /** 目标包名（component 包名或 setPackage）；与 [schemes] 至少填一个。 */
+    val to: List<String>,
+    /** 目标 scheme，比如小程序走的 `weixin`。 */
+    val schemes: List<String>,
+    /** 拦下时返回给调用方的结果码，0 = START_SUCCESS（调用方以为跳转成功了）。 */
+    val result: Int = 0,
+)
 
 /** 脚本参数：只用来做默认值和说明，真正的值由调用方传。 */
 data class FlowParam(
@@ -125,6 +150,15 @@ interface FlowHost {
 
     /** 记一行日志（进 trace，给人和模型看）。 */
     suspend fun log(text: String) {}
+
+    /**
+     * 在脚本运行期间启用 [rules] 描述的跳转拦截；传空列表撤销。
+     *
+     * 拦截在系统层生效（aau-hook 的规则文件），不在这个进程里：宿主把规则交给能改系统的一方，
+     * 拿个回执即可。没有这套能力的宿主返回 false——脚本照常跑，拦不住最多是跳出去，
+     * 不该让整条脚本停。
+     */
+    suspend fun guards(rules: List<FlowGuard>): Boolean = false
 }
 
 /** 一次脚本运行的完整回执。 */
@@ -202,7 +236,33 @@ object AppFlowSpec {
             params = parseParams(obj["params"]),
             steps = steps,
             packId = packId,
+            guards = parseGuards(obj["guards"]),
         )
+    }
+
+    /**
+     * `guards` 数组。坏的 guard 让整条脚本解析失败，和未知 op 一个道理：拦不住却不报错，
+     * 现场只会看到「广告点完微信又跳出来了」，没人会想到是规则少写了一个字段。
+     */
+    private fun parseGuards(raw: kotlinx.serialization.json.JsonElement?): List<FlowGuard> {
+        val array = raw as? JsonArray ?: return emptyList()
+        return array.mapIndexed { index, element ->
+            val obj = element as? JsonObject
+                ?: throw IllegalArgumentException("guard_not_object:$index")
+            val guardId = obj.string("id")?.takeIf { it.isNotBlank() } ?: "guard-$index"
+            val to = obj.stringList("to")
+            val schemes = obj.stringList("schemes")
+            if (to.isEmpty() && schemes.isEmpty()) {
+                throw IllegalArgumentException("guard_without_target:$guardId")
+            }
+            FlowGuard(
+                id = guardId,
+                from = obj.stringList("from"),
+                to = to,
+                schemes = schemes,
+                result = obj.int("result") ?: 0,
+            )
+        }
     }
 
     private fun parseParams(raw: kotlinx.serialization.json.JsonElement?): List<FlowParam> {

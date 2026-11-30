@@ -179,4 +179,58 @@ class FlowRunnerTest {
         assertTrue(!result.ok)
         assertTrue(result.stopped.startsWith("error:missing_var"))
     }
+
+    @Test
+    fun parsesGuardsDeclaredByTheFlow() {
+        val parsed = AppFlowSpec.parsePack(guardedPack, "builtin.qidian")
+        assertTrue(parsed.errors.toString(), parsed.errors.isEmpty())
+        val guard = parsed.flows.single().guards.single()
+        assertEquals("block-wechat", guard.id)
+        assertEquals(listOf("com.qidian.QDReader"), guard.from)
+        assertEquals(listOf("com.tencent.mm"), guard.to)
+        assertEquals(listOf("weixin"), guard.schemes)
+        assertEquals(0, guard.result)
+    }
+
+    @Test
+    fun rejectsGuardWithoutTargetInsteadOfLettingItSilentlyDoNothing() {
+        val pack = """{"apiVersion":1,"packages":["a.b"],"flows":[{"id":"x",
+            "guards":[{"id":"bad","from":["a.b"]}],"steps":[{"op":"log","text":"hi"}]}]}"""
+        val parsed = AppFlowSpec.parsePack(pack, "builtin.bad")
+        assertTrue(parsed.flows.isEmpty())
+        assertTrue(parsed.errors.single().contains("guard_without_target:bad"))
+    }
+
+    @Test
+    fun turnsGuardsOnForTheFlowAndOffAfterwards() = runTest {
+        val parsed = AppFlowSpec.parsePack(guardedPack, "builtin.qidian")
+        val calls = mutableListOf<List<String>>()
+        val host = object : FlowHost by FakeHost() {
+            override suspend fun guards(rules: List<FlowGuard>): Boolean {
+                calls += rules.map { it.id }
+                return true
+            }
+        }
+
+        val result = FlowRunner(host, pollMs = 5).run(parsed.flows.single())
+
+        assertTrue(result.ok)
+        assertEquals(listOf(listOf("block-wechat"), emptyList<String>()), calls)
+        assertEquals(2, result.trace.count { it.op == "guard" })
+    }
+
+    @Test
+    fun stillRunsTheFlowWhenTheHostCannotGuard() = runTest {
+        // 宿主没有系统层能力（没 root、没装 hook）：拦截开不成，但脚本不该因此停
+        val parsed = AppFlowSpec.parsePack(guardedPack, "builtin.qidian")
+        val result = FlowRunner(FakeHost(), pollMs = 5).run(parsed.flows.single())
+        assertTrue(result.ok)
+        val guard = result.trace.filter { it.op == "guard" }
+        assertEquals(1, guard.size)
+        assertTrue(!guard.single().ok)
+    }
+
+    private val guardedPack = """{"apiVersion":1,"packages":["com.qidian.QDReader"],"flows":[{"id":"x",
+        "guards":[{"id":"block-wechat","from":["com.qidian.QDReader"],"to":["com.tencent.mm"],"schemes":["weixin"]}],
+        "steps":[{"op":"log","text":"hi"}]}]}"""
 }
