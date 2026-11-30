@@ -117,7 +117,8 @@ aau-kit (Root)
   ├── aau-a11y      # [可选扩展] 基于 AccessibilityService 的语义树抽取与定向手势
   ├── aau-shell     # [纯 JVM 内核] ADB 配对协议、内置助手交接、看门狗与自动恢复；aau-setup 与接入方共用同一份实现
   ├── aau-ui        # [纯 JVM 读屏层] 快照模型、稳定编号、等待与诊断；宿主只需实现 ScreenSurface
-  └── aau-setup     # [特权引导] Shizuku / 无线调试 / Root 引导与全链路诊断套件 (AAUDiagnosticSuite)
+  ├── aau-setup     # [特权引导] Shizuku / 无线调试 / Root 引导与全链路诊断套件 (AAUDiagnosticSuite)
+  └── aau-hook      # [Xposed 模块] system_server 侧通用跳转守卫：按 JSON 规则拦下/放行 startActivity
 ```
 
 `aau-shell` 刻意是 `java-library` 而不是 Android Library：配对状态机、ADB 字节协议与助手脚本生成全部与 Android 无关，

@@ -6,6 +6,24 @@
 
 ## [Unreleased]
 
+### 🧷 新模块 `:aau-hook`：system_server 侧的通用跳转守卫
+
+- **为什么放在这里**：ColorOS 把微信列入 `mcs_not_intercept_pkg`，App 点「打开小程序」时系统不弹确认框，
+  目标直接被拉到前台。对跑在虚拟屏里的 Agent，这是主屏被打断；而「进一下就退」又会让广告按 0 秒判无效。
+  拦在 `ActivityTaskManagerService.startActivity*` 上，目标进程一次都不起，调用方拿到 `START_SUCCESS`。
+- **规则化，不绑 App**：`from` / `to` / `schemes` / `action`（`block` / `allow` / `log`）写在 JSON 里，
+  按数组顺序第一条命中即生效；`allow` 写在 `block` 前面就是给它开洞。`to` 与 `schemes` 都空的规则
+  一律不匹配——防的是「想拦所有跳转」写错一个字段把整台机器掐死。
+- **热更新**：`/data/system/aau/hook/rules.json` 优先（system_server 自己的地盘，写入需 root），
+  其次 `/data/local/tmp/aau/hook/rules.json`（shell 可写，但多数 ROM 上 system_server 读不了，
+  该路径的 SELinux 标签是 `shell_data_file`，真机实测 `EACCES`）与 `/data/adb/aau/hook/rules.json`；
+  按 mtime + 长度 1 秒窗口检查，改完最多一秒生效，不用重启 system_server。解析失败保留上一份。
+- **纯 Java、零依赖**：注入目标是 system_server 的 classloader，只有平台类和模块自己的 dex；
+  不引 Kotlin 运行时，规则解析用平台自带的 `org.json`。`:aau-hook-api` 只放编译期桩，
+  签名照 Vector 2.2（`hookMethod` 返回 `XC_MethodHook.Unhook`）写，桩不进 APK。
+- **测试**：14 条 JVM 用例覆盖匹配边界（内置规则、scheme 命中、空 `from`、空目标、`allow` 优先级、
+  未知 action 退化为日志、坏 JSON 上抛）。
+
 ### 🧭 新模块 `:aau-ui`：读屏快照、稳定编号、等待与诊断的纯 JVM 内核
 
 - **接上 `aau-a11y` 之后的这一段**：`aau-a11y` 给出节点树，`aau-client` 给出画面与输入，但「树怎么读成一屏、

@@ -111,7 +111,8 @@ aau-kit (Root)
   ├── aau-a11y      # Optional accessibility extension for semantic tree dump & gestures
   ├── aau-shell     # Pure-JVM kernel: ADB pairing, helper handoff, watchdog & auto recovery
   ├── aau-ui        # Pure-JVM screen layer: snapshot model, stable refs, waiting & diagnosis
-  └── aau-setup     # Privilege activation (Shizuku/Wireless ADB/Root) & diagnostic suite (AAUDiagnosticSuite)
+  ├── aau-setup     # Privilege activation (Shizuku/Wireless ADB/Root) & diagnostic suite (AAUDiagnosticSuite)
+  └── aau-hook      # Xposed module: a rule-driven intent guard in system_server (block/allow startActivity)
 ```
 
 `aau-shell` is a `java-library` on purpose, not an Android Library: the pairing state machine, the ADB wire protocol
