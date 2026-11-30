@@ -114,6 +114,21 @@ public final class HookRules {
     }
 
     /**
+     * 叠加两份规则：primary 在前，secondary 在后。
+     *
+     * 会话层（脚本运行期间那份）放前面就能盖住常驻层——匹配是「第一条命中即生效」，先看会话
+     * 再看常驻；会话文件一删，行为自然回到常驻，不需要回写任何东西。
+     */
+    public static HookRules concat(HookRules primary, HookRules secondary) {
+        if (primary == null) return secondary;
+        if (secondary == null) return primary;
+        List<Rule> all = new ArrayList<>(primary.rules.size() + secondary.rules.size());
+        all.addAll(primary.rules);
+        all.addAll(secondary.rules);
+        return new HookRules(primary.debug || secondary.debug, all);
+    }
+
+    /**
      * 解析规则文件。解析失败的整份丢掉（调用方保留上一份），所以这里让异常直接往上抛，
      * 不做「跳过坏规则继续读」——半份规则比没有规则更难查。
      */
@@ -169,23 +184,16 @@ public final class HookRules {
     }
 
     /**
-     * 没有规则文件时的内置规则：起点激励广告的 CTA 会跳微信小程序，ColorOS 把微信放进了
-     * mcs_not_intercept_pkg，系统确认框不出现，只能在这里挡。
+     * 没有规则文件时的内置规则：空表。
+     *
+     * 这里刻意不放任何业务规则。「起点跳微信要拦」这种是某条脚本运行期间才成立的策略，由插件
+     * 包的 flow 声明、宿主写进会话层；内置成常驻规则的话，用户自己点起点里的广告也会被拦，
+     * 而且过几天没人记得这条是谁留下的。
      *
      * 写成 JSON 而不是直接 new，是为了让「文件里的规则」和「内置规则」走同一条解析路径，
      * 少一处会悄悄跑偏的代码。
      */
-    private static final String BUILTIN = "{"
-            + "\"debug\":false,"
-            + "\"rules\":["
-            + "{\"id\":\"qidian-to-wechat\","
-            + "\"from\":\"com.qidian.QDReader\","
-            + "\"to\":\"com.tencent.mm\","
-            + "\"schemes\":\"weixin\","
-            + "\"action\":\"block\","
-            + "\"result\":0,"
-            + "\"note\":\"起点激励广告的 CTA：挡下小程序跳转，屏幕交给遮罩\"}"
-            + "]}";
+    private static final String BUILTIN = "{\"debug\":false,\"rules\":[]}";
 
     private static volatile HookRules builtin;
 
