@@ -35,6 +35,20 @@
           "description": "最多走几轮（福利中心一屏九个阶梯）"
         }
       },
+      "guards": [
+        {
+          "id": "block-wechat",
+          "from": [
+            "com.qidian.QDReader"
+          ],
+          "to": [
+            "com.tencent.mm"
+          ],
+          "schemes": [
+            "weixin"
+          ]
+        }
+      ],
       "steps": [
         {
           "op": "log",

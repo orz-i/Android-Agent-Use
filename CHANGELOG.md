@@ -6,6 +6,23 @@
 
 ## [Unreleased]
 
+### 🧷 插件包的 flow 可以声明跳转拦截，只在脚本运行期间生效
+
+- **`AppFlow.guards`**：`plugin.json` 里一条 flow 多了 `guards` 数组（`id` / `from` / `to` / `schemes` / `result`），
+  声明「跑这条脚本时，谁跳哪儿要挡」。`FlowRunner` 在开跑前交给宿主（`FlowHost.guards`），结束——跑完、出错、
+  被取消——都撤；`releaseGuards` 用 `NonCancellable` 包住，任务中途取消也不会把拦截留在系统里。
+- **写错就报错**：`to` 与 `schemes` 都空的 guard 让整条 flow 解析失败（`guard_without_target:<id>`），
+  和未知 op 一个道理——拦不住却不报错，现场只会看到「点完微信又跳出来了」。
+- **宿主可以没有这个能力**：`FlowHost.guards` 默认返回 false，老宿主不用改；脚本照跑，最坏是跳出去。
+- **aau-hook 改成分层规则**：会话层 `/data/system/aau/hook/session.json` 盖在常驻层
+  `/data/system/aau/hook/rules.json` 上，删文件即撤销；**内置规则改为空**——没有文件就不拦任何东西，
+  拦截不该是常驻状态。
+- **起点插件包接上**：`builtin.qidian` 的 `reward-video` 声明了 `block-wechat`（起点 → 微信小程序）。
+- **真机**：无会话文件时 `rules 0 条 <- builtin`，shell 起微信正常；写入会话规则后同一操作被拦
+  （微信 pid 不变、前台留在 launcher），删掉后立刻恢复。
+- **测试**：`aau-ui` 新增 4 条（解析 guards、缺目标报错、开关顺序、宿主不支持时脚本照跑）；
+  `aau-hook` 新增 3 条（内置为空、会话层优先、缺层兜底）。
+
 ### 🧷 新模块 `:aau-hook`：system_server 侧的通用跳转守卫
 
 - **为什么放在这里**：ColorOS 把微信列入 `mcs_not_intercept_pkg`，App 点「打开小程序」时系统不弹确认框，
