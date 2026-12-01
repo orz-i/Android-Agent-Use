@@ -30,6 +30,8 @@ class TlsStreamParser @JvmOverloads constructor(
     companion object {
         private const val TAG = "TlsStreamParser"
         private const val MAX_CACHED_BODIES = 500
+        /** 协议未定时最多替连接攒多少字节，超过就按 HTTP/1 兜底。 */
+        private const val MAX_BOUNDARY_BYTES = 64 * 1024
         private const val MAX_PENDING_DECODED_BODIES = 64
         /** 等明文时留存的密文开头长度，和 loader 采集的指纹长度对齐。 */
         private const val STAGED_HEAD_BYTES = 16
@@ -40,6 +42,14 @@ class TlsStreamParser @JvmOverloads constructor(
         /** 解出明文/剥过容器时挂在响应头上的标记。 */
         internal const val AUX_DECODE_HINT_HEADER = "x-aau-decode-hint"
         val HTTP2_PREFACE_PREFIX = "PRI ".toByteArray(StandardCharsets.ISO_8859_1)
+        private val CLIENT_PREFACE_BYTES =
+            "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".toByteArray(StandardCharsets.ISO_8859_1)
+        private const val HTTP2_PREFACE_LEN = 24
+        private const val HTTP2_FRAME_HEADER_LEN = 9
+        /** 足以断言"这是 HTTP/1.x"的开头，用来和"数据还不够判"区分开。 */
+        private val HTTP1_SIGNATURES = listOf(
+            "GET ", "POST ", "PUT ", "DELE", "HEAD", "OPTI", "PATC", "CONN", "TRAC", "HTTP/1."
+        )
 
         /**
          * Reliable frame-level HTTP/2 detection per RFC 7540:
@@ -118,6 +128,14 @@ class TlsStreamParser @JvmOverloads constructor(
     }
 
     private val connectionProtocols = ConcurrentHashMap<String, Protocol>()
+    /**
+     * 协议未定之前先把字节攒着。
+     *
+     * eBPF 的 SSL_write 回调按内核事件切分，首个 chunk 完全可能只有几字节；
+     * 若此时直接判成 HTTP/1.1，后面所有 h2 帧都会喂给 HTTP/1 解析器，
+     * 整条连接的可读性就没了。所以判定不了就先不判。
+     */
+    private val boundaryBuffers = ConcurrentHashMap<String, java.io.ByteArrayOutputStream>()
     private val connectionHostHints = ConcurrentHashMap<String, String>()
     private val http1Parsers = ConcurrentHashMap<String, Http1PlaintextParser>()
     private val http2Parsers = ConcurrentHashMap<String, Http2PlaintextParser>()
@@ -485,6 +503,24 @@ class TlsStreamParser @JvmOverloads constructor(
     fun onOutboundData(connectionId: String, data: ByteArray, hostHint: String? = null) {
         if (data.isEmpty()) return
         if (hostHint != null) setConnectionHostHint(connectionId, hostHint)
+
+        val known = connectionProtocols[connectionId]
+        if (known == null || known == Protocol.UNKNOWN) {
+            val (accumulated, proto) = assembleBoundary(connectionId, data)
+            val resolved = proto ?: return // 字节还不够判，先攒着
+            if (accumulated.isEmpty()) return
+            when (resolved) {
+                Protocol.HTTP_2 -> http2Parsers
+                    .computeIfAbsent(connectionId) { createHttp2Parser(connectionId) }
+                    .feedOutbound(accumulated, connectionId)
+
+                else -> http1Parsers
+                    .computeIfAbsent(connectionId) { createHttp1Parser(connectionId) }
+                    .feedOutbound(accumulated, connectionId)
+            }
+            return
+        }
+
         when (resolveOrUpgradeProtocol(connectionId, data)) {
             Protocol.HTTP_2 -> http2Parsers.computeIfAbsent(connectionId) { createHttp2Parser(connectionId) }.feedOutbound(data, connectionId)
             else -> http1Parsers.computeIfAbsent(connectionId) { createHttp1Parser(connectionId) }.feedOutbound(data, connectionId)
@@ -494,6 +530,24 @@ class TlsStreamParser @JvmOverloads constructor(
     fun onInboundData(connectionId: String, data: ByteArray, hostHint: String? = null) {
         if (data.isEmpty()) return
         if (hostHint != null) setConnectionHostHint(connectionId, hostHint)
+
+        val known = connectionProtocols[connectionId]
+        if (known == null || known == Protocol.UNKNOWN) {
+            val (accumulated, proto) = assembleBoundary(connectionId, data)
+            val resolved = proto ?: return
+            if (accumulated.isEmpty()) return
+            when (resolved) {
+                Protocol.HTTP_2 -> http2Parsers
+                    .computeIfAbsent(connectionId) { createHttp2Parser(connectionId) }
+                    .feedInbound(accumulated, connectionId)
+
+                else -> http1Parsers
+                    .computeIfAbsent(connectionId) { createHttp1Parser(connectionId) }
+                    .feedInbound(accumulated, connectionId)
+            }
+            return
+        }
+
         when (resolveOrUpgradeProtocol(connectionId, data)) {
             Protocol.HTTP_2 -> http2Parsers.computeIfAbsent(connectionId) { createHttp2Parser(connectionId) }.feedInbound(data, connectionId)
             else -> http1Parsers.computeIfAbsent(connectionId) { createHttp1Parser(connectionId) }.feedInbound(data, connectionId)
@@ -701,6 +755,7 @@ class TlsStreamParser @JvmOverloads constructor(
     fun clear() {
         connectionProtocols.clear()
         connectionHostHints.clear()
+        boundaryBuffers.clear()
         http1Parsers.clear()
         http2Parsers.clear()
         cronetStreams.clear()
@@ -740,9 +795,55 @@ class TlsStreamParser @JvmOverloads constructor(
         }
 
         // existing was null or Protocol.UNKNOWN
-        val determined = if (isH2) Protocol.HTTP_2 else Protocol.HTTP_1_1
+        val determined = when {
+            isH2 -> Protocol.HTTP_2
+            // preface 只收到一半：既不像完整帧，也不像 HTTP/1，继续攒
+            isHttp2PrefacePrefix(data) && data.size < HTTP2_PREFACE_LEN -> return Protocol.UNKNOWN
+            hasHttp1Signature(data) -> Protocol.HTTP_1_1
+            // 攒够一个完整帧头还判不出 h2，就不是 h2 了
+            data.size >= HTTP2_FRAME_HEADER_LEN -> Protocol.HTTP_1_1
+            else -> return Protocol.UNKNOWN
+        }
         connectionProtocols[connectionId] = determined
         return determined
+    }
+
+    /** data 是否就是 h2 client preface 的一段前缀（还没攒够 24 字节）。 */
+    private fun isHttp2PrefacePrefix(data: ByteArray): Boolean {
+        if (data.isEmpty() || data.size > HTTP2_PREFACE_LEN) return false
+        for (i in data.indices) {
+            if (data[i] != CLIENT_PREFACE_BYTES[i]) return false
+        }
+        return true
+    }
+
+    /** 已经能断言是 HTTP/1.x 的开头（请求行方法或状态行）。 */
+    private fun hasHttp1Signature(data: ByteArray): Boolean {
+        if (data.size < 4) return false
+        val head = String(data, 0, minOf(data.size, 8), StandardCharsets.ISO_8859_1)
+        return HTTP1_SIGNATURES.any { head.startsWith(it) }
+    }
+
+    /**
+     * 协议未定时，把当前 chunk 并进连接级缓冲；判定成功则一次性返回全部字节。
+     * 返回 null 表示"还不够判"，调用方应直接丢弃本次 chunk（已被缓冲接管）。
+     */
+    private fun assembleBoundary(connectionId: String, data: ByteArray): Pair<ByteArray, Protocol?> {
+        val buf = boundaryBuffers.computeIfAbsent(connectionId) { java.io.ByteArrayOutputStream() }
+        synchronized(buf) {
+            buf.write(data)
+            val acc = buf.toByteArray()
+            var resolved = resolveOrUpgradeProtocol(connectionId, acc)
+            if (resolved == Protocol.UNKNOWN && acc.size >= MAX_BOUNDARY_BYTES) {
+                // 攒到这个量还判不出，说明不是我们能识别的协议；按 HTTP/1 兜底，
+                // 免得连接一直不明就把缓冲撑大。
+                resolved = Protocol.HTTP_1_1
+                connectionProtocols[connectionId] = resolved
+            }
+            if (resolved == Protocol.UNKNOWN) return ByteArray(0) to null
+            boundaryBuffers.remove(connectionId)
+            return acc to resolved
+        }
     }
 
     private fun createHttp1Parser(connectionId: String): Http1PlaintextParser =
