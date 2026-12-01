@@ -7,4 +7,8 @@ public final class XposedHelpers {
             throws ClassNotFoundException {
         return Class.forName(className, false, classLoader);
     }
+
+    public static Object getObjectField(Object obj, String fieldName) {
+        return null;
+    }
 }
