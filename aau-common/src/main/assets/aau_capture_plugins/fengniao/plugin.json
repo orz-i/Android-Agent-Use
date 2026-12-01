@@ -1,0 +1,50 @@
+{
+  "id": "fengniao",
+  "apiVersion": 1,
+  "version": 1,
+  "declaration": {
+    "name": "风鸟",
+    "summary": "把 H5 接口的响应体按 gzip / br / zstd 解开，并补全 api.m.riskbird.com 域名。",
+    "author": "Mika",
+    "notes": [
+      "业务全在 WebView 里，网络栈是 APK 内嵌的 libwebviewchromium.so，没有 libcronet.so",
+      "不写 sslOffsetRules：WebView 的 SSL_write/SSL_read 偏移由 loader 的 webview profile 按入口签名匹配，写死偏移会在 WebView 升级后挂错函数",
+      "也不写 cronetOffsetRules：loader 对 cronet 规则有 lib 路径门禁，路径不含 cronet 直接放弃，写了是空转",
+      "4.7.6 没有请求签名，鉴权只有 Authorization: Bearer，抓到的头可直接复用"
+    ]
+  },
+  "packages": [
+    "com.xinshucredit.riskbird"
+  ],
+  "hostFix": {
+    "headerPriority": [":authority", "host"],
+    "defaultHost": "api.m.riskbird.com"
+  },
+  "responseCodecs": [
+    {
+      "id": "gzip",
+      "when": [{ "magicHex": "1f8b08" }],
+      "steps": [{ "op": "decompress", "algo": "gzip" }]
+    },
+    {
+      "id": "zstd",
+      "when": [{ "magicHex": "28b52ffd" }],
+      "steps": [{ "op": "decompress", "algo": "zstd" }]
+    },
+    {
+      "id": "brotli",
+      "when": [{ "header": "content-encoding", "contains": "br" }],
+      "steps": [{ "op": "decompress", "algo": "br" }]
+    },
+    {
+      "id": "deflate",
+      "when": [{ "header": "content-encoding", "contains": "deflate" }],
+      "steps": [{ "op": "decompress", "algo": "zlib" }]
+    }
+  ],
+  "diagnose": [
+    { "when": [{ "header": "content-type", "contains": "text/html" }], "label": "html" },
+    { "when": [{ "header": "content-encoding", "contains": "br" }], "label": "br" },
+    { "when": [{ "header": "content-encoding", "contains": "zstd" }], "label": "zstd" }
+  ]
+}

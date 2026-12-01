@@ -5,6 +5,7 @@ import com.agent.use.common.network.plugin.external.ExternalCapturePluginLoader
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -34,7 +35,26 @@ class BuiltinPluginPackagesTest {
     @Test
     fun builtinPackagesCoverTheAppsThatUsedToBeHardcoded() {
         val ids = packages().map { it.id }.toSet()
-        assertEquals(setOf("bosszhipin", "douyin", "generic-cronet", "qidian", "xiaohongshu"), ids)
+        assertEquals(setOf("bosszhipin", "douyin", "fengniao", "generic-cronet", "qidian", "xiaohongshu"), ids)
+    }
+
+    /**
+     * 风鸟的业务全在 WebView 里，配置必须按 WebView 的事实来写：
+     * 解码管道照常给，但偏移一条都不能写死——WebView 升级一次，写死的偏移就挂到别的函数上。
+     */
+    @Test
+    fun fengniaoPackageIsConfiguredForWebViewNotCronet() {
+        val pkg = packages().first { it.id == "fengniao" }
+        val spec = ExternalCapturePluginLoader.parseSpec(pkg.json)
+
+        assertEquals(listOf("com.xinshucredit.riskbird"), spec.packages)
+        assertEquals("api.m.riskbird.com", spec.declarative.hostFix?.defaultHost)
+        assertTrue(spec.declarative.responseCodecs.any { it.id == "brotli" })
+
+        // loader 对 cronet 规则有 lib 路径门禁（路径不含 cronet 直接放弃），
+        // 而 WebView 的 SSL 偏移由 loader 按入口签名匹配，插件里写死等于埋雷。
+        // 所以这里刻意不带 ebpfProfile，让 loader 走内建的 webview profile。
+        assertNull("WebView 应用应当交给 loader 的内建偏移表", spec.ebpfProfile)
     }
 
     @Test
