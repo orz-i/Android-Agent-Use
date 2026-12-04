@@ -124,13 +124,25 @@ data class FlowHit(
     val bounds: List<Int> = emptyList(),
     /** 落指用的千分比坐标。 */
     val center: Pair<Int, Int>,
+    /**
+     * 这条命中是 OCR 文本行给的（true）还是无障碍节点给的（false）。
+     *
+     * 无障碍节点的 bounds 靠不住：H5 里常是四个 0，偶到的是错位值——实测起点福利中心的
+     * 「去完成」算出 655,68，换算过去是标题栏的空白处。这种命中只能靠 ref 点，
+     * 不能退回坐标；OCR 行本来就是按千分比给的，可以兜底。
+     */
+    val fromText: Boolean = false,
 )
 
 /**
- * 脚本能对宿主做的事，刻意只有六个。
+ * 脚本能对宿主做的事，刻意只有这么多。
  *
  * 不给「随便调一个工具」的口子：脚本来自插件包，能力越大越难审。要新能力就加一个 op，
  * 让所有脚本一起受益，也让审查只需要看一处。
+ *
+ * [dialog] / [hold] / [reward] 三个不是「再包一层点击」，而是把**一件难做对的事**交给宿主：
+ * 认框要重认 ref、遮罩要投到任务那块屏、奖励条数要读抓包。这些细节放进 JSON 只会写错，
+ * 所以脚本只说「在这儿耗 15 秒」，怎么做由宿主定。
  */
 interface FlowHost {
     /** 按选择器找元素；一次调用只返回同一份读屏快照里的结果。 */
@@ -159,6 +171,41 @@ interface FlowHost {
      * 不该让整条脚本停。
      */
     suspend fun guards(rules: List<FlowGuard>): Boolean = false
+
+    /**
+     * 认一次**跳转确认框**（「某应用想要打开某应用」），在框上停 [seconds] 秒，再按取消。
+     *
+     * 为什么值得单独一个能力：框弹出来那一瞬广告就失焦了，SDK 的「在落地页停留」从这里开始
+     * 计时。停在框上十几秒再取消，奖励照发，人一步都没离开当前 App。这是最干净的一条路——
+     * 一次跨 App 调用都没发生。
+     *
+     * 「有没有框」是判据的核心，所以判定必须严：**同一个屏上「打开」和「取消」都在**才算，
+     * 只有一个取消不算（正经 App 里到处都是取消）。停了十几秒再点，之前那次读屏的 ref 早过期，
+     * 宿主必须重新认一次再落指——这一步写进脚本只会写错。
+     *
+     * [dismiss] 是取消侧的词表，空表示用宿主默认。返回 false 表示屏上没有框，不是失败——
+     * 说明这批素材直达，接下来该走 [hold]。
+     */
+    suspend fun dialog(seconds: Int, dismiss: List<String> = emptyList()): Boolean = false
+
+    /**
+     * 在任务所在的那块屏上盖一层遮罩 [seconds] 秒，等到它自己倒计时结束再返回。
+     *
+     * 用于「系统不弹框」的那批素材：目标 App 在厂商的免拦截名单里，点 CTA 一声不响就跳走，
+     * 屏上什么都没发生，广告也就不会开始计时。自己画一层把它压到后台，SDK 那边看到的是
+     * 「用户离开了广告页」。
+     *
+     * 返回实际盖上的秒数，0 表示没盖成（没 root、投不上屏）。盖不上只是少一层保护，不该中断脚本。
+     */
+    suspend fun hold(seconds: Int): Int = 0
+
+    /**
+     * 抓包开着时核对**最近一次** `finishWatch` 服务端发了几条奖励。
+     *
+     * 广告关掉不等于算数：这张表回答的是「这一阶真发下来没有」。宿主自己累计，
+     * 脚本每轮调一次即可。抓包没开、或这段时间没有 `finishWatch` 时返回 -1（不知道，不是 0）。
+     */
+    suspend fun reward(): Int = -1
 }
 
 /** 一次脚本运行的完整回执。 */
@@ -170,7 +217,7 @@ data class FlowResult(
     val vars: Map<String, String>,
 )
 
-/** trace 的一条：和 `phone_watch_reward_videos` 的 `rounds` 同形，排错时不用换脑子。 */
+/** trace 的一条：`round` 是第几轮、`op` 做了什么、`on` 落在什么上，排错时一眼能对上顺序。 */
 data class FlowTrace(
     val round: Int,
     val op: String,
@@ -195,7 +242,10 @@ object AppFlowSpec {
     /** 脚本格式版本。加字段不涨，改语义才涨。 */
     const val API_VERSION = 1
 
-    private val OPS = setOf("tap", "wait", "sleep", "back", "if", "repeat", "stop", "log", "returnto")
+    private val OPS = setOf(
+        "tap", "wait", "sleep", "back", "if", "repeat", "stop", "log", "returnto",
+        "dialog", "hold", "reward",
+    )
 
     fun parsePack(text: String, packId: String): FlowParseResult {
         val root = try {

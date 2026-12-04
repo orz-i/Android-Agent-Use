@@ -230,6 +230,123 @@ class FlowRunnerTest {
         assertTrue(!guard.single().ok)
     }
 
+    /**
+     * `dialog` 是「认到框就在框上耗时间」：认到了就不该再盖遮罩。
+     *
+     * 这两条是同一件事的两半——框已经让广告失焦了，再盖一层只会把现成的 hold 盖掉，
+     * 而且白等一个 15 秒。脚本靠 `as` 写下来的结论分叉，所以变量也必须对得上。
+     */
+    @Test
+    fun dialogOpStopsOnTheDialogAndSkipsHold() = runTest {
+        val calls = mutableListOf<String>()
+        val host = object : FlowHost by FakeHost() {
+            override suspend fun dialog(seconds: Int, dismiss: List<String>): Boolean {
+                calls += "dialog:$seconds"
+                return true
+            }
+
+            override suspend fun hold(seconds: Int): Int {
+                calls += "hold:$seconds"
+                return seconds
+            }
+        }
+
+        val result = FlowRunner(host, pollMs = 5).run(
+            pack(
+                """[
+                  {"op":"dialog","seconds":15,"as":"jumped"},
+                  {"op":"if","var":"jumped","equals":"no","then":[{"op":"hold","seconds":15}]}
+                ]""",
+            ),
+        )
+
+        assertTrue(result.stopped, result.ok)
+        assertEquals(listOf("dialog:15"), calls)
+        assertEquals("yes", result.vars["jumped"])
+    }
+
+    /** 没认到框（微信在免拦截名单里，点一下就跳走）才盖遮罩，这是另一条路。 */
+    @Test
+    fun fallsBackToHoldWhenThereIsNoDialog() = runTest {
+        val calls = mutableListOf<String>()
+        val host = object : FlowHost by FakeHost() {
+            override suspend fun dialog(seconds: Int, dismiss: List<String>): Boolean {
+                calls += "dialog"
+                return false
+            }
+
+            override suspend fun hold(seconds: Int): Int {
+                calls += "hold:$seconds"
+                return seconds
+            }
+        }
+
+        val result = FlowRunner(host, pollMs = 5).run(
+            pack(
+                """[
+                  {"op":"dialog","seconds":15,"as":"jumped"},
+                  {"op":"if","var":"jumped","equals":"no","then":[{"op":"hold","seconds":15}]}
+                ]""",
+            ),
+        )
+
+        assertTrue(result.stopped, result.ok)
+        assertEquals(listOf("dialog", "hold:15"), calls)
+        assertEquals("no", result.vars["jumped"])
+    }
+
+    /** 盖不上遮罩不该让整条脚本停下来：少一层保护，后面还有关广告和领奖。 */
+    @Test
+    fun holdFailureIsRecordedButNotFatal() = runTest {
+        val host = object : FlowHost by FakeHost() {
+            override suspend fun hold(seconds: Int): Int = 0
+        }
+
+        val result = FlowRunner(host, pollMs = 5).run(
+            pack("""[{"op":"hold","seconds":15,"as":"held"},{"op":"log","text":"还在跑"}]"""),
+        )
+
+        assertTrue(result.stopped, result.ok)
+        assertEquals("0", result.vars["held"])
+        assertTrue(result.trace.single { it.op == "hold" }.let { !it.ok })
+        assertEquals(2, result.steps)
+    }
+
+    /** `reward` 的条数由宿主读抓包得来；读不到是 -1，不能记成 0。 */
+    @Test
+    fun rewardOpCarriesTheServerCount() = runTest {
+        val host = object : FlowHost by FakeHost() {
+            override suspend fun reward(): Int = 2
+        }
+
+        val result = FlowRunner(host, pollMs = 5).run(
+            pack("""[{"op":"reward","as":"rewards"}]"""),
+        )
+
+        assertTrue(result.ok)
+        assertEquals("2", result.vars["rewards"])
+        assertEquals("2", result.trace.single().on)
+    }
+
+    @Test
+    fun rewardOpMarksUnknownWhenCaptureIsOff() = runTest {
+        // 默认实现的宿主没有抓包能力：-1，trace 写 unknown，不冒充「发了 0 条」
+        val result = FlowRunner(FakeHost(), pollMs = 5).run(
+            pack("""[{"op":"reward","as":"rewards"}]"""),
+        )
+
+        assertTrue(result.ok)
+        assertEquals("-1", result.vars["rewards"])
+        assertEquals("unknown", result.trace.single().on)
+    }
+
+    private fun pack(steps: String): AppFlow {
+        val text = """{"apiVersion":1,"packages":["com.qidian.QDReader"],"flows":[{"id":"t","steps":$steps}]}"""
+        val parsed = AppFlowSpec.parsePack(text, "test")
+        assertTrue(parsed.errors.toString(), parsed.errors.isEmpty())
+        return parsed.flows.single()
+    }
+
     private val guardedPack = """{"apiVersion":1,"packages":["com.qidian.QDReader"],"flows":[{"id":"x",
         "guards":[{"id":"block-wechat","from":["com.qidian.QDReader"],"to":["com.tencent.mm"],"schemes":["weixin"]}],
         "steps":[{"op":"log","text":"hi"}]}]}"""

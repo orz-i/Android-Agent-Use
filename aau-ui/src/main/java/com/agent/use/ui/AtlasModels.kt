@@ -68,7 +68,7 @@ data class AtlasScreen(
     val unverifiedAfterUpgrade: Boolean = false,
     val controls: List<AtlasControl> = emptyList(),
     /**
-     * 在这一页上整段跑成功过的自动化工具名（`phone_watch_reward_videos` 这类），只记工具名，
+     * 在这一页上整段跑成功过的自动化工具名（`phone_run_flow` 这类），只记工具名，
      * 不记参数、不记页面内容。与 [controls] 不同：控件是「能点哪儿」，这里是「这一页有整段做法」。
      */
     val capabilities: List<String> = emptyList(),

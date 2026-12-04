@@ -9,13 +9,19 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * 跑一条 [AppFlow]。
  *
- * 解释器只认九个 op，全部是「屏幕上发生的事」，没有变量运算、没有表达式、没有脚本注入：
+ * 解释器只认十二个 op，全部是「屏幕上发生的事」，没有变量运算、没有表达式、没有脚本注入：
  * 插件包里的脚本能力越少越好审，缺什么再加一个 op，比放一个通用求值器安全得多。
+ *
+ * 其中 `dialog` / `hold` / `reward` 是三个**高层动作**：它们不点任何具体元素，而是把
+ * 「认框耗时长」「把广告压到后台」「核对奖励到账」交给宿主去做。这三件事的共同点是
+ * 细节多、易写错（ref 会过期、遮罩要投对屏、奖励条数要读抓包），放进 JSON 只会错在细节上。
  *
  * 每个 op 都通过 [FlowHost] 落到宿主：宿主负责读屏、落指、取前台，解释器只负责顺序、
  * 重试、选择器和控制流。所以同一份脚本换一套读屏实现（无障碍 / OCR / 视觉）照样能跑。
@@ -135,6 +141,9 @@ class FlowRunner(
                     true
                 }
                 "returnto" -> returnTo(step, round)
+                "dialog" -> dialog(step, round)
+                "hold" -> hold(step, round)
+                "reward" -> reward(step, round)
                 "if" -> branch(step, round)
                 "repeat" -> repeat(step, round)
                 "stop" -> {
@@ -181,7 +190,9 @@ class FlowRunner(
                     note(round, step.op, "miss:$label", ok = false)
                 } else {
                     val ok = host.tap(hit)
-                    note(round, step.op, hit.name.take(24).ifEmpty { label }, ok)
+                    // 记落指坐标：命中名字只说明查到过，点在哪儿才是「点了没反应」的分水岭。
+                    val at = "${hit.center.first},${hit.center.second}"
+                    note(round, step.op, "${hit.name.take(20).ifEmpty { label }}@$at", ok)
                     if (ok) return true
                     tapped = true
                 }
@@ -201,8 +212,11 @@ class FlowRunner(
             val label = fillSelector(selector).label
             val gone = step.raw.bool("gone") ?: false
             val timeout = (number(step.raw["timeoutMs"]) ?: 8_000L).coerceIn(0, 120_000)
-            val rounds = (timeout / pollMs).coerceAtLeast(1).toInt()
-            repeat(rounds) {
+            // 超时按**真实时间**算，不按轮询次数。每次 pick 都要读一次屏，重的一页两三秒，
+            // 拿 21s/450ms=46 次去数，实际能跑九十多秒——真机上「等 21 秒」变成等一分半，
+            // 一支广告就这么白烧掉一半时间。
+            val deadline = TimeSource.Monotonic.markNow() + timeout.milliseconds
+            while (deadline.hasNotPassedNow()) {
                 val found = pick(selector) != null
                 if (found != gone) {
                     note(round, step.op, label)
@@ -237,6 +251,12 @@ class FlowRunner(
                 return if (want.startsWith("!")) !actual.equals(want.drop(1), ignoreCase = true)
                 else actual.equals(want, ignoreCase = true)
             }
+            // 上一步的结论：`dialog` 写 yes/no，`hold` 写秒数，`reward` 写条数。
+            // 没有 `equals` 时按 yes 比——`dialog` 是最常见的用法（"认到框没有"）。
+            text(raw["var"])?.let { key ->
+                val want = text(raw["equals"]) ?: "yes"
+                return (vars[key] ?: "") == want
+            }
             return null
         }
 
@@ -248,6 +268,61 @@ class FlowRunner(
                 vars[name] = i.toString()
                 if (!exec(step.body, i)) return false
             }
+            return true
+        }
+
+        /**
+         * 认跳转确认框并在框上耗时间。
+         *
+         * 「没认到框」不是失败：那说明这批素材是直达的，下一步该 [hold]。所以这个 op 永远
+         * 返回 true，把结论写进 trace 和 `as` 指定的变量，由脚本自己决定往哪边走。
+         */
+        private suspend fun dialog(step: FlowStep, round: Int): Boolean {
+            val seconds = (number(step.raw["seconds"]) ?: 15L).toInt().coerceIn(0, 120)
+            val dismiss = (step.raw["dismiss"] as? JsonArray)
+                ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotEmpty) }
+                .orEmpty()
+            val found = try {
+                host.dialog(seconds, dismiss)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                false
+            }
+            text(step.raw["as"])?.let { vars[it] = if (found) "yes" else "no" }
+            note(round, step.op, if (found) "confirm" else "none", found)
+            return true
+        }
+
+        /**
+         * 盖遮罩。返**实际盖上的秒数**，写进 `as` 指定的变量；盖不上（0）只记一笔，
+         * 不中断脚本——少一层保护不等于这一趟白跑，后面还有关广告和领奖。
+         */
+        private suspend fun hold(step: FlowStep, round: Int): Boolean {
+            val seconds = (number(step.raw["seconds"]) ?: 15L).toInt().coerceIn(3, 60)
+            val got = try {
+                host.hold(seconds)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                0
+            }
+            text(step.raw["as"])?.let { vars[it] = got.toString() }
+            note(round, step.op, "$got", got > 0)
+            return true
+        }
+
+        /** 核对这一阶服务端到底发没发奖。抓包没开时宿主给 -1，记成 `unknown`，不当成 0。 */
+        private suspend fun reward(step: FlowStep, round: Int): Boolean {
+            val n = try {
+                host.reward()
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                -1
+            }
+            text(step.raw["as"])?.let { vars[it] = n.toString() }
+            note(round, step.op, if (n < 0) "unknown" else "$n")
             return true
         }
 
@@ -280,8 +355,8 @@ class FlowRunner(
          * 挑一个命中。
          *
          * `nearest` 的锚点必须**先查**：`phone_query` 每查一次刷新一次快照，先查目标再查锚点，
-         * 目标那批 ref 就过期了。这里先读锚点（只要坐标）、再读目标（ref 是新的），顺序和作用与
-         * `phone_watch_reward_videos` 里一样。
+         * 目标那批 ref 就过期了。这里先读锚点（只要坐标）、再读目标（ref 是新的）——
+         * 顺序反了，现场只会看到 `ref_expired`，而且看不出是哪一步害的。
          */
         private fun fillSelector(raw: FlowSelector): FlowSelector = raw.copy(
             text = raw.text?.let { fill(it) },
@@ -309,18 +384,29 @@ class FlowRunner(
                 FlowSelector.Pick.MAX_Y -> hits.maxByOrNull { it.center.second }
                 FlowSelector.Pick.MIN_Y -> hits.minByOrNull { it.center.second }
                 FlowSelector.Pick.NEAREST -> {
+                    val ax = anchor?.center?.first ?: 0
+                    val ay = anchor?.center?.second ?: 0
                     if (anchor == null) hits.first()
-                    else hits.minByOrNull { h ->
-                        val dx = (h.center.first - anchor.center.first).toLong()
-                        val dy = (h.center.second - anchor.center.second).toLong()
-                        dx * dx + dy * dy
-                    }
+                    else hits.sortedBy { h ->
+                        // 没有真实坐标的命中（H5 的词节点）算不出距离，排到最后；
+                        // 全都算不出时稳定排序会把页面上最上面那个留下，通常就是要找的。
+                        val placed = h.center.first > 0 || h.center.second > 0
+                        if (!placed) Long.MAX_VALUE
+                        else {
+                            val dx = (h.center.first - ax).toLong()
+                            val dy = (h.center.second - ay).toLong()
+                            dx * dx + dy * dy
+                        }
+                    }.first()
                 }
             }
         }
 
         private fun note(round: Int, op: String, on: String, ok: Boolean = true) {
             trace += FlowTrace(round, op, on, ok)
+            // 真机上只有这一条实时管道：脚本卡住时，logcat 里最后一行就是停住的那一步。
+            // 回执要等整条脚本跑完才给，看不到中间过程——排「点了没反应」这类问题全靠它。
+            println("MIKAFLOW r$round $op [$on] ok=$ok")
         }
 
         private fun optional(step: FlowStep): Boolean = step.raw.bool("optional") ?: false
