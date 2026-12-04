@@ -1,20 +1,234 @@
 {
   "id": "fengniao",
   "apiVersion": 1,
-  "version": 1,
+  "version": 4,
   "declaration": {
     "name": "风鸟",
-    "summary": "把 H5 接口的响应体按 gzip / br / zstd 解开，并补全 api.m.riskbird.com 域名。",
+    "summary": "把 H5 接口的响应体按 gzip / br / zstd 解开，补全 api.m.riskbird.com 域名，并带上搜索与详情的接口脚本。",
     "author": "Mika",
     "notes": [
       "业务全在 WebView 里，网络栈是 APK 内嵌的 libwebviewchromium.so，没有 libcronet.so",
       "不写 sslOffsetRules：WebView 的 SSL_write/SSL_read 偏移由 loader 的 webview profile 按入口签名匹配，写死偏移会在 WebView 升级后挂错函数",
       "也不写 cronetOffsetRules：loader 对 cronet 规则有 lib 路径门禁，路径不含 cronet 直接放弃，写了是空转",
-      "4.7.6 没有请求签名，鉴权只有 Authorization: Bearer，抓到的头可直接复用"
+      "4.7.6 没有请求签名；authorization 是裸 JWT（不加 Bearer），app-device 固定 android，app-fromplatform 固定 riskbird",
+      "详情是订单制：先 create-async 拿 orderNo，再按 orderNo 取 basic-info 与各维度"
     ]
   },
   "packages": [
     "com.xinshucredit.riskbird"
+  ],
+  "baseUrl": "https://api.m.riskbird.com",
+  "apis": [
+    {
+      "id": "search",
+      "title": "企业搜索",
+      "description": "按关键词搜企业，返回每条的名称、状态、法人、注册资本与 entid（详情要用它）",
+      "method": "POST",
+      "path": "/api/v1/companies/search",
+      "encoding": "form",
+      "auth": { "header": "authorization", "tokenRef": "fengniao" },
+      "headers": {
+        "app-version": "4.7.6",
+        "app-versioncode": "47108",
+        "app-env": "prod",
+        "app-device": "android",
+        "app-fromplatform": "riskbird",
+        "mobile-brand": "OnePlus",
+        "mobile-model": "PLK110",
+        "user-agent": "okhttp/5.1.0"
+      },
+      "params": {
+        "searchKey": { "type": "string", "required": true },
+        "pageNo": { "type": "number", "default": "1" },
+        "range": { "type": "number", "default": "10" },
+        "queryType": { "type": "string", "default": "1" }
+      },
+      "const": { "idUser": "", "selectConditionData": "" },
+      "errors": [{
+        "path": "data.state",
+        "prefix": "limit:",
+        "code": "need_login",
+        "message": "游客额度已用完，这次请求没查到数据。需要登录态：传 token 或抓一次 authorization。"
+      }]
+    },
+    {
+      "id": "order",
+      "title": "建查询订单",
+      "description": "给一家企业建一次查询订单，返回 orderNo。单查详情用 detail 就行，这个只在要复用同一个 orderNo 调多个维度时用",
+      "method": "GET",
+      "path": "/api/v1/query-orders/create-async",
+      "encoding": "none",
+      "auth": { "header": "authorization", "tokenRef": "fengniao" },
+      "headers": {
+        "app-version": "4.7.6",
+        "app-versioncode": "47108",
+        "app-env": "prod",
+        "app-device": "android",
+        "app-fromplatform": "riskbird",
+        "mobile-brand": "OnePlus",
+        "mobile-model": "PLK110",
+        "user-agent": "okhttp/5.1.0"
+      },
+      "params": {
+        "businessId": { "type": "string", "required": true },
+        "name": { "type": "string", "required": true }
+      },
+      "const": { "keyType": "ent", "queryType": "1" },
+      "bind": { "orderNo": "data.orderNo" },
+      "errors": [{
+        "path": "data.state",
+        "prefix": "limit:",
+        "code": "need_login",
+        "message": "游客额度已用完，这次请求没查到数据。需要登录态：传 token 或抓一次 authorization。"
+      }]
+    },
+    {
+      "id": "detail",
+      "title": "企业详情（工商基本信息）",
+      "description": "传 entid 与企业全名，自动建单再取工商基本信息：信用代码、法人、注册资本、地址、经营范围、邮箱电话、参保人数等",
+      "baseUrl": "https://api.m.riskbird.com",
+      "chain": [
+        {
+          "id": "order",
+          "method": "GET",
+          "path": "/api/v1/query-orders/create-async",
+          "encoding": "none",
+          "auth": { "header": "authorization", "tokenRef": "fengniao" },
+          "headers": {
+            "app-version": "4.7.6",
+            "app-versioncode": "47108",
+            "app-env": "prod",
+            "app-device": "android",
+            "app-fromplatform": "riskbird",
+            "mobile-brand": "OnePlus",
+            "mobile-model": "PLK110",
+            "user-agent": "okhttp/5.1.0"
+          },
+          "params": {
+            "businessId": { "type": "string", "required": true },
+            "name": { "type": "string", "required": true }
+          },
+          "const": { "keyType": "ent", "queryType": "1" },
+          "bind": { "orderNo": "data.orderNo" },
+      "errors": [{
+        "path": "data.state",
+        "prefix": "limit:",
+        "code": "need_login",
+        "message": "游客额度已用完，这次请求没查到数据。需要登录态：传 token 或抓一次 authorization。"
+      }]
+        },
+        {
+          "id": "basic",
+          "method": "GET",
+          "path": "/api/v1/companies/basic-info/latest",
+          "encoding": "none",
+          "auth": { "header": "authorization", "tokenRef": "fengniao" },
+          "headers": {
+            "app-version": "4.7.6",
+            "app-versioncode": "47108",
+            "app-env": "prod",
+            "app-device": "android",
+            "app-fromplatform": "riskbird",
+            "mobile-brand": "OnePlus",
+            "mobile-model": "PLK110",
+            "user-agent": "okhttp/5.1.0"
+          },
+          "params": {
+            "orderNo": { "type": "string", "required": true, "default": "${orderNo}" },
+            "type": { "type": "string", "default": "jbxxInfo" }
+          },
+          "errors": [{
+            "path": "data.state",
+            "prefix": "limit:",
+            "code": "need_login",
+            "message": "游客额度已用完，这次请求没查到数据。需要登录态：传 token 或抓一次 authorization。"
+          }]
+        }
+      ]
+    },
+    {
+      "id": "dimensions",
+      "title": "这台企业有哪些维度",
+      "description": "列出一家企业的全部维度与条数。返回的 apiData.count 里，键名去掉 Count 后缀就是 dimension 配方的 dim。想知道某家企业有什么、多少条，先调这个，别猜维度名",
+      "method": "GET",
+      "path": "/api/v1/companies/basic-info/count",
+      "auth": { "header": "authorization", "tokenRef": "fengniao" },
+      "headers": {
+        "app-version": "4.7.6",
+        "app-versioncode": "47108",
+        "app-env": "prod",
+        "app-device": "android",
+        "app-fromplatform": "riskbird",
+        "mobile-brand": "OnePlus",
+        "mobile-model": "PLK110",
+        "user-agent": "okhttp/5.1.0"
+      },
+      "params": {
+        "orderNo": { "type": "string", "required": true }
+      },
+      "errors": [{
+        "path": "data.state",
+        "prefix": "limit:",
+        "code": "need_login",
+        "message": "游客额度已用完，这次请求没查到数据。需要登录态：传 token 或抓一次 authorization。"
+      }]
+    },
+    {
+      "id": "dimension",
+      "title": "企业维度列表",
+      "description": "按 orderNo 取一个维度列表。dim 填维度名，实测可用 38 个，常用的：propertyTm 商标、propertyPatent 专利、sfaj 司法案件、judgement 裁判文书、courtNotice 法院公告、job 招聘、companyInvest 对外投资、shareHolderGs 股东、companyExecutive 主要人员、recentNews 动态、newsEventV2 新闻事件、companyAr 年报、managementBidNotice 中标、actualController 实控人、beneficiary 受益所有人。完整表见知识库 api.md；不确定就用 dimensions 配方先列一遍。data 为 null 表示名字不存在（不是没数据）",
+      "method": "POST",
+      "path": "/api/v1/companies/dimension/list/${dim}",
+      "encoding": "json",
+      "auth": { "header": "authorization", "tokenRef": "fengniao" },
+      "headers": {
+        "app-version": "4.7.6",
+        "app-versioncode": "47108",
+        "app-env": "prod",
+        "app-device": "android",
+        "app-fromplatform": "riskbird",
+        "mobile-brand": "OnePlus",
+        "mobile-model": "PLK110",
+        "user-agent": "okhttp/5.1.0"
+      },
+      "params": {
+        "dim": { "type": "string", "required": true, "in": "path" },
+        "orderNo": { "type": "string", "required": true },
+        "pageSize": { "type": "number", "default": "10" }
+      },
+      "errors": [{
+        "path": "data.state",
+        "prefix": "limit:",
+        "code": "need_login",
+        "message": "游客额度已用完，这次请求没查到数据。需要登录态：传 token 或抓一次 authorization。"
+      }]
+    },
+    {
+      "id": "token-check",
+      "title": "校验登录态",
+      "description": "判断 token 还有没有效，返回 isExpired 与用户信息",
+      "method": "POST",
+      "path": "/api/v1/auth/tokens/check",
+      "encoding": "form",
+      "auth": { "header": "authorization", "tokenRef": "fengniao" },
+      "headers": {
+        "app-version": "4.7.6",
+        "app-versioncode": "47108",
+        "app-env": "prod",
+        "app-device": "android",
+        "app-fromplatform": "riskbird",
+        "mobile-brand": "OnePlus",
+        "mobile-model": "PLK110",
+        "user-agent": "okhttp/5.1.0"
+      },
+      "const": { "token": "" },
+      "errors": [{
+        "path": "data.state",
+        "prefix": "limit:",
+        "code": "need_login",
+        "message": "游客额度已用完，这次请求没查到数据。需要登录态：传 token 或抓一次 authorization。"
+      }]
+    }
   ],
   "hostFix": {
     "headerPriority": [":authority", "host"],

@@ -121,6 +121,8 @@ object ExternalCapturePluginLoader {
         val codecs: Int = 0,
         /** `flows` 里的应用脚本条数；和抓包无关，但同一个包可以两样都带。 */
         val flows: Int = 0,
+        /** `apis` 里的接口脚本条数。也是包自带的能力，宿主按需调用。 */
+        val apis: Int = 0,
         val hostFix: Boolean = false,
         val hasCode: Boolean = false,
         /** `plugin.json` 里写了自己 `"enabled": false`。 */
@@ -140,6 +142,7 @@ object ExternalCapturePluginLoader {
                 if (jniRules > 0) add("jni:$jniRules")
                 if (codecs > 0) add("codec:$codecs")
                 if (flows > 0) add("flow:$flows")
+                if (apis > 0) add("api:$apis")
                 if (hostFix) add("hostfix")
                 if (hasCode) add("code")
             }
@@ -283,6 +286,7 @@ object ExternalCapturePluginLoader {
             jniRules = profile?.jniHookRules?.size ?: 0,
             codecs = spec.declarative.responseCodecs.size,
             flows = spec.flows,
+            apis = spec.apis,
             hostFix = spec.declarative.hostFix != null,
             hasCode = spec.dexFile != null,
             disabledInFile = !spec.enabled,
@@ -431,6 +435,8 @@ object ExternalCapturePluginLoader {
         val declarative: DeclarativeConfig,
         /** 应用脚本条数。脚本本身由宿主在需要时按包名取用，抓包链路只记个数。 */
         val flows: Int,
+        /** 接口脚本条数。同上，只记个数；内容由 `AppApiSpec` 解析。 */
+        val apis: Int,
     )
 
     @Suppress("UNCHECKED_CAST")
@@ -465,6 +471,7 @@ object ExternalCapturePluginLoader {
             ebpfProfile = ebpfRaw?.let { EbpfProbeProfile.parseProfileObject(it) },
             declarative = DeclarativeCodecJson.parseConfig(root),
             flows = (root["flows"] as? List<*>)?.size ?: 0,
+            apis = (root["apis"] as? List<*>)?.size ?: 0,
         )
     }
 
