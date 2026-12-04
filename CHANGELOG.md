@@ -6,6 +6,23 @@
 
 ## [Unreleased]
 
+### 🔌 插件包能声明接口配方：把「先建单再查详情」写成 JSON
+
+- **`plugin.json` 的 `apis`**：一条配方可以是一步，也可以是 `chain` 多步；宿主一次调用跑完整条链，
+  中间产出的 `orderNo` 之类按 `bind` 传给下一步。登录令牌自动带，响应头里轮换的新令牌自动存。
+- **参数只有三种来源**：调用方入参、配方里的 `const` 常量、上一步的 `bind` 绑定。没声明的一律不灌，
+  避免「第二步莫名其妙收到第一步的 `businessId`」这种脏参。
+- **业务层的拒绝也能声明**：`errors` 规则按 `path` + `prefix` / `equals` 匹配，命中后 `ok:false` 并给
+  `code` 与一句 `message`。防的是「HTTP 200 + 业务码 20000，但 `data.state` 说你游客超限」——只看状态码
+  会把空数据当结果报出去。
+- **编码按声明的 `type` 走**：`number` 发 `10` 不是 `"10"`；`in: path` 的参数替换路径占位符。
+- **风鸟包跟到 version 4**：`search` / `order` / `detail`（两步链）/ `dimensions` / `dimension` /
+  `token-check` 六条，游客超限统一映射成 `need_login`。
+- **诊断可见**：外部包加载后在 `channels` 里多一项 `api:N`，能直接看出这个包含几条配方。
+- **测试**：`FengniaoApiRecipeTest` 直接读发出去的 `plugin.json`，九条用例覆盖整条链、表单参数、
+  两步链的 `orderNo` 传递、路径占位符、裸令牌、每步的游客超限规则与配方计数；`BuiltinPluginPackagesTest`
+  确认包能被整体解析。
+
 ### 🧷 插件包的 flow 可以声明跳转拦截，只在脚本运行期间生效
 
 - **`AppFlow.guards`**：`plugin.json` 里一条 flow 多了 `guards` 数组（`id` / `from` / `to` / `schemes` / `result`），
